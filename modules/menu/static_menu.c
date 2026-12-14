@@ -1455,14 +1455,33 @@ static int cmd_switch_slides_source(struct re_printf *pf, void *arg)
 	const struct cmd_arg *carg = arg;
 	struct le *le, *leu;
 	char driver[16], device[128];
+	const char *p, *d, *q, *cw;
 	unsigned width, height, bitrate;
 	double fps;
-	int end;
+	int end, n = 0;
 	int err = 0;
 
-	if (sscanf(carg->prm, "%15[^,],%127[^,],%ux%u,%lf,%u%n", driver,
-		   device, &width, &height, &fps, &bitrate, &end) != 6 ||
-	    carg->prm[end] != '\0' ||
+	/* The device field may contain commas (the avformat
+	 * "format,uri" pair, an x11grab grab position like
+	 * :99.0+2560,0, ...): anchor on the trailing
+	 * <width>x<height>,<fps>,<bitrate> and take everything between
+	 * the first comma and the width field as the device. */
+	p = carg->prm;
+	d = strchr(p, ',');			/* after <driver>   */
+	cw = NULL;
+	for (q = p + strlen(p) - 1; q >= p; q--) {
+		if (*q == ',' && ++n == 3) {	/* before <width> */
+			cw = q;
+			break;
+		}
+	}
+
+	if (!d || d == p || !cw || cw == d ||
+	    (size_t)(d - p) >= sizeof(driver) ||
+	    (size_t)(cw - d - 1) >= sizeof(device) ||
+	    sscanf(cw + 1, "%ux%u,%lf,%u%n",
+		   &width, &height, &fps, &bitrate, &end) != 4 ||
+	    cw[1 + end] != '\0' ||
 	    !width || !height ||
 	    fps <= 0.0 || !bitrate) {
 		(void)re_hprintf(pf,
@@ -1470,6 +1489,11 @@ static int cmd_switch_slides_source(struct re_printf *pf, void *arg)
 				 "<width>x<height>,<fps>,<bitrate>\n");
 		return EINVAL;
 	}
+
+	memcpy(driver, p, (size_t)(d - p));
+	driver[d - p] = '\0';
+	memcpy(device, d + 1, (size_t)(cw - d - 1));
+	device[cw - d - 1] = '\0';
 
 	const struct vidsrc *vs = vidsrc_find(baresip_vidsrcl(), driver);
 	if (!vs) {
