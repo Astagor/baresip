@@ -298,7 +298,8 @@ int avformat_shared_alloc(struct shared **shp, const char *dev,
 		st->is_realtime =
 			0==strcmp(format, "avfoundation") ||
 			0==strcmp(format, "android_camera") ||
-			0==strcmp(format, "v4l2");
+			0==strcmp(format, "v4l2") ||
+			0==strcmp(format, "x11grab");
 
 		input_format = av_find_input_format(format);
 		if (input_format) {
