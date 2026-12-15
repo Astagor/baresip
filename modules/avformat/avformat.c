@@ -20,6 +20,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavdevice/avdevice.h>
 #include <libavutil/hwcontext.h>
+#include <libswscale/swscale.h>
 #include "mod_avformat.h"
 
 
@@ -70,6 +71,9 @@ static void shared_destructor(void *arg)
 	if (st->vid.ctx) {
 		avcodec_free_context(&st->vid.ctx);
 	}
+
+	if (st->sws)
+		sws_freeContext(st->sws);
 
 	if (st->ic)
 		avformat_close_input(&st->ic);

@@ -4,6 +4,8 @@
  * Copyright (C) 2010 - 2020 Alfred E. Heggestad
  */
 
+struct SwsContext;
+
 
 struct shared {
 	struct le le;
@@ -22,6 +24,11 @@ struct shared {
 		AVCodecContext *ctx;
 		int idx;
 	} au, vid;
+
+	struct SwsContext *sws; /**< Cached pixel format scaler      */
+	int sws_src_fmt;        /**< Source pixel format of the scaler */
+	int sws_src_w;          /**< Source width of the scaler        */
+	int sws_src_h;          /**< Source height of the scaler       */
 };
 
 

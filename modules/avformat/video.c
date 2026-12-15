@@ -14,6 +14,7 @@
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/pixdesc.h>
+#include <libswscale/swscale.h>
 #include "mod_avformat.h"
 
 
@@ -31,6 +32,70 @@ static void video_destructor(void *arg)
 
 	avformat_shared_set_video(st->shared, NULL);
 	mem_deref(st->shared);
+}
+
+
+/*
+ * Convert a decoded frame to a pixel format the baresip video pipeline can
+ * consume (see avpixfmt_to_vidfmt). Realtime X11 capture (x11grab) delivers
+ * rawvideo bgr0, which has no native baresip mapping; without this the frame
+ * is dropped and the slides stream freezes. The scaler is cached per source
+ * geometry and re-allocated on any change.
+ */
+static int convert_frame(struct shared *st, AVFrame *frame)
+{
+	AVFrame *dst;
+
+	if (frame->format == AV_PIX_FMT_YUV420P || !frame->data[0])
+		return 0;
+
+	if (!st->sws ||
+	    frame->width  != st->sws_src_w ||
+	    frame->height != st->sws_src_h ||
+	    frame->format != st->sws_src_fmt) {
+
+		sws_freeContext(st->sws);
+
+		st->sws = sws_getContext(frame->width, frame->height,
+					 frame->format,
+					 frame->width, frame->height,
+					 AV_PIX_FMT_YUV420P,
+					 SWS_BILINEAR, NULL, NULL, NULL);
+		if (!st->sws) {
+			warning("avformat: decode: sws_getContext failed\n");
+			return ENOMEM;
+		}
+
+		st->sws_src_w   = frame->width;
+		st->sws_src_h   = frame->height;
+		st->sws_src_fmt = frame->format;
+	}
+
+	dst = av_frame_alloc();
+	if (!dst)
+		return ENOMEM;
+
+	dst->width  = frame->width;
+	dst->height = frame->height;
+	dst->format = AV_PIX_FMT_YUV420P;
+	if (av_frame_get_buffer(dst, 0) < 0) {
+		av_frame_free(&dst);
+		return ENOMEM;
+	}
+
+	if (sws_scale(st->sws,
+		      (const uint8_t *const *)frame->data,
+		      frame->linesize, 0, frame->height,
+		      dst->data, dst->linesize) <= 0) {
+		warning("avformat: decode: sws_scale failed\n");
+		av_frame_free(&dst);
+		return EIO;
+	}
+
+	av_frame_move_ref(frame, dst);
+	av_frame_free(&dst);
+
+	return 0;
 }
 
 
@@ -182,6 +247,17 @@ void avformat_video_decode(struct shared *st, AVPacket *pkt)
 		av_frame_unref(frame);
 		av_frame_move_ref(frame, frame2);
 		av_frame_free(&frame2);
+	}
+
+	if (avpixfmt_to_vidfmt(frame->format) == (enum vidfmt)-1) {
+
+		/* The pixel format has no baresip mapping (e.g. the bgr0
+		 * rawvideo the x11grab input produces): convert it to
+		 * YUV420P, or the frame would be dropped and the stream
+		 * would freeze.
+		 */
+		if (convert_frame(st, frame))
+			goto out;
 	}
 
 	vf.fmt = avpixfmt_to_vidfmt(frame->format);
