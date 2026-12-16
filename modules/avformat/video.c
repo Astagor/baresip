@@ -92,6 +92,12 @@ static int convert_frame(struct shared *st, AVFrame *frame)
 		return EIO;
 	}
 
+	/* frame still owns the source (bgr0) buffers allocated by
+	 * avcodec_receive_frame. av_frame_move_ref() overwrites frame's
+	 * buffer refs WITHOUT freeing them, so unref first or the source
+	 * buffer leaks on every frame (see FFmpeg av_frame_move_ref docs).
+	 */
+	av_frame_unref(frame);
 	av_frame_move_ref(frame, dst);
 	av_frame_free(&dst);
 
